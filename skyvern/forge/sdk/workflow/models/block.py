@@ -382,30 +382,17 @@ class Block(BaseModel, abc.ABC):
         """
         Acquire or create browser state for block execution.
 
-        Prefers the live browser already bound to this workflow run, then falls
-        back to a persistent session (debugger use case), then creates a new one.
-
-        IMPORTANT (regression fix): agent blocks (login/navigation/extraction)
-        register the BrowserState they authenticate into under the workflow_run_id
-        (see RealBrowserManager.get_or_create_for_task / get_or_create_for_workflow_run,
-        both of which set ``self.pages[workflow_run_id]``). Querying that live entry
-        FIRST guarantees a subsequent code block runs in the SAME authenticated
-        BrowserContext the agent just used. Consulting PERSISTENT_SESSIONS_MANAGER
-        first (the previous behavior) could hand back a different/unauthenticated
-        browser handle, so ``page.goto(<authed url>)`` landed on the sign-in page.
-        The persistent-sessions lookup is kept only as a fallback for runs where no
-        live workflow-run browser exists yet (e.g. a code-only run from the debugger).
+        Checks persistent sessions first (debugger use case), then falls back to
+        workflow run browser manager. If no state exists, creates a new one.
 
         Returns BrowserState if successful, None if creation failed.
         """
         browser_state: BrowserState | None = None
 
-        # 1. Reuse the agent's live, authenticated browser for this workflow run.
-        browser_state = app.BROWSER_MANAGER.get_for_workflow_run(workflow_run_id)
-
-        # 2. Fall back to a persistent session only when there is no live browser.
-        if not browser_state and browser_session_id and organization_id:
+        if browser_session_id and organization_id:
             browser_state = await app.PERSISTENT_SESSIONS_MANAGER.get_browser_state(browser_session_id, organization_id)
+        else:
+            browser_state = app.BROWSER_MANAGER.get_for_workflow_run(workflow_run_id)
 
         if not browser_state:
             workflow_run = await app.WORKFLOW_SERVICE.get_workflow_run(
@@ -437,6 +424,44 @@ class Block(BaseModel, abc.ABC):
                 return None
 
         return browser_state
+
+    async def resolve_live_page(
+        self,
+        workflow_run_id: str,
+        organization_id: str | None = None,
+        browser_session_id: str | None = None,
+    ) -> Page | None:
+        """Return the Playwright page a browser-driving block (code / print) should use.
+
+        In script-execution mode the agent blocks act on a single live
+        ``ScriptSkyvernPage`` held in the script run context. A code/print block
+        that instead re-derives a page via ``get_or_create_browser_state`` ->
+        ``get_working_page`` can end up on a DIFFERENT (unauthenticated)
+        BrowserContext, so ``page.goto(<authed url>)`` bounces to the sign-in page
+        even though every agent block was authenticated. Reuse the agent's live
+        page directly so the block shares the exact same authenticated
+        BrowserContext.
+
+        Falls back to the workflow-run browser for live/agent mode (no script run
+        context exists there).
+        """
+        # Local import avoids a module-load cycle (script_skyvern_page imports
+        # heavily from forge/app, which transitively reaches this module).
+        from skyvern.core.script_generations.script_skyvern_page import script_run_context_manager
+
+        run_ctx = script_run_context_manager.get_run_context()
+        live_page = getattr(getattr(run_ctx, "page", None), "page", None) if run_ctx is not None else None
+        if live_page is not None:
+            return live_page
+
+        browser_state = await self.get_or_create_browser_state(
+            workflow_run_id=workflow_run_id,
+            organization_id=organization_id,
+            browser_session_id=browser_session_id,
+        )
+        if not browser_state:
+            return None
+        return await browser_state.get_working_page()
 
     def format_block_parameter_template_from_workflow_run_context(
         self,
@@ -3424,22 +3449,11 @@ async def wrapper():
     ) -> BlockResult:
         await app.AGENT_FUNCTION.validate_code_block(organization_id=organization_id)
 
-        browser_state = await self.get_or_create_browser_state(
+        page = await self.resolve_live_page(
             workflow_run_id=workflow_run_id,
             organization_id=organization_id,
             browser_session_id=browser_session_id,
         )
-        if not browser_state:
-            return await self.build_block_result(
-                success=False,
-                failure_reason="No browser found to run the code block",
-                output_parameter_value=None,
-                status=BlockStatus.failed,
-                workflow_run_block_id=workflow_run_block_id,
-                organization_id=organization_id,
-            )
-
-        page = await browser_state.get_working_page()
         if not page:
             return await self.build_block_result(
                 success=False,
@@ -6486,21 +6500,11 @@ class PrintPageBlock(Block):
         if block_context:
             await capture_block_download_baseline(block_context, organization_id or "", workflow_run_id, self.label)
 
-        browser_state = await self.get_or_create_browser_state(
+        page = await self.resolve_live_page(
             workflow_run_id=workflow_run_id,
             organization_id=organization_id,
             browser_session_id=browser_session_id,
         )
-        if not browser_state:
-            return await self.build_block_result(
-                success=False,
-                failure_reason="No browser state available",
-                status=BlockStatus.failed,
-                workflow_run_block_id=workflow_run_block_id,
-                organization_id=organization_id,
-            )
-
-        page = await browser_state.get_working_page()
         if not page:
             return await self.build_block_result(
                 success=False,
