@@ -61,3 +61,47 @@ one:
 If it still lands on the sign-in page, capture the run's full logs (the
 `get_for_workflow_run` / `PERSISTENT_SESSIONS_MANAGER` / `Creating browser
 state` lines) — they pinpoint which branch was taken.
+
+---
+
+## Goal 2 — seed a reusable browser profile (Booking.com 2FA)
+
+### Step 1 — seed the profile with a custom login prompt
+
+Use the **same `navigation_goal` your working `login` block uses** (the one that
+clears BC's masked phone-number dropdown):
+
+```http
+POST /v1/credentials/{credential_id}/test
+x-api-key: <jwt>            # plus HTTP basic auth at the proxy
+Content-Type: application/json
+
+{
+  "url": "https://account.booking.com/sign-in",
+  "save_browser_profile": true,
+  "navigation_goal": "<your login-block navigation_goal: log in, then on the masked phone-number dropdown choose the number ending in 07 using keyboard Down then Enter, enter the TOTP code>",
+  "terminate_criterion": "Only terminate if the credentials are explicitly rejected."
+}
+```
+
+Poll `GET /v1/credentials/{credential_id}/test/{workflow_run_id}` until the run
+is `completed`. The 2FA code is delivered as usual via `POST /api/v1/totp`.
+
+**Assert:** the run reaches `completed` (not `terminated`), and afterward
+`GET /v1/credentials/{credential_id}` shows a non-null `browser_profile_id` (and
+the profile's `modified_at` updates). That proves the profile was saved — which
+the generic prompt could never reach, because it terminated at the phone step.
+
+### Step 2 — reuse the profile in an EXTRACT-only run (no login block)
+
+Run a workflow that has **no login block** — only `extraction` + a `code` block —
+bound to that credential/profile (pass `browser_profile_id` on the run, or use
+the credential the profile is attached to). The `code` block does
+`await page.goto("<authed photos URL>")` + `page.evaluate(...)`.
+
+**Assert (PASS):** the code block loads the **authenticated** page (real photos),
+not the sign-in page. This depends on both patches: Goal 2 saved the cookies,
+and Goal 1 makes the code block run in the restored, authenticated browser.
+
+A no-account semantic rehearsal of this exact seed→reuse mechanism:
+`uv run python scripts/validate_profile_seed_reuse.py`.
