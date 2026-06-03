@@ -1,6 +1,6 @@
 """Semantic validation for Goal 2: seed a browser profile once, reuse it later.
 
-No Skyvern server / LLM / Booking.com account required. It models the mechanism
+No Skyvern server / LLM / external account required. It models the mechanism
 the saved "browser profile" relies on (a Playwright *persistent context* directory
 that stores cookies/localStorage) and proves the seed -> reuse flow end to end:
 
@@ -89,7 +89,7 @@ def main() -> int:
             sp.goto(f"{base}/login")
             assert "Logged in" in sp.content(), "seed login failed"
             seed_ctx.close()
-            print(f"[seed   ]  logged in; session persisted to profile dir")
+            print("[seed   ]  logged in; session persisted to profile dir")
 
             # REUSE: brand-new context on the SAME profile dir, no login block.
             reuse_ctx = p.chromium.launch_persistent_context(seed_dir, headless=True)

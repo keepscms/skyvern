@@ -1,8 +1,8 @@
 # Validating the Code Block auth fix on a deployed instance
 
-Use this once the fork image (`skyvern-fork:v1.0.36-codeblockfix`) is running
-against your Postgres + LLM key. It confirms that a Code Block runs in the
-**same authenticated browser context** as the agent blocks.
+Use this on a deployed Skyvern instance (Postgres + an LLM key). It confirms
+that a Code Block runs in the **same authenticated browser context** as the
+agent blocks.
 
 ## Workflow definition (YAML sketch)
 
@@ -64,12 +64,12 @@ state` lines) — they pinpoint which branch was taken.
 
 ---
 
-## Goal 2 — seed a reusable browser profile (Booking.com 2FA)
+## Goal 2 — seed a reusable browser profile (custom-login 2FA)
 
 ### Step 1 — seed the profile with a custom login prompt
 
 Use the **same `navigation_goal` your working `login` block uses** (the one that
-clears BC's masked phone-number dropdown):
+clears the site's masked phone-number dropdown or other site-specific 2FA step):
 
 ```http
 POST /v1/credentials/{credential_id}/test
@@ -77,9 +77,9 @@ x-api-key: <jwt>            # plus HTTP basic auth at the proxy
 Content-Type: application/json
 
 {
-  "url": "https://account.booking.com/sign-in",
+  "url": "https://account.example.com/sign-in",
   "save_browser_profile": true,
-  "navigation_goal": "<your login-block navigation_goal: log in, then on the masked phone-number dropdown choose the number ending in 07 using keyboard Down then Enter, enter the TOTP code>",
+  "navigation_goal": "<your login-block navigation_goal: log in, then clear the site-specific 2FA step (e.g. choose a masked phone number with keyboard Down then Enter), enter the TOTP code>",
   "terminate_criterion": "Only terminate if the credentials are explicitly rejected."
 }
 ```
@@ -97,10 +97,10 @@ the generic prompt could never reach, because it terminated at the phone step.
 Run a workflow that has **no login block** — only `extraction` + a `code` block —
 bound to that credential/profile (pass `browser_profile_id` on the run, or use
 the credential the profile is attached to). The `code` block does
-`await page.goto("<authed photos URL>")` + `page.evaluate(...)`.
+`await page.goto("<authenticated-only URL>")` + `page.evaluate(...)`.
 
-**Assert (PASS):** the code block loads the **authenticated** page (real photos),
-not the sign-in page. This depends on both patches: Goal 2 saved the cookies,
+**Assert (PASS):** the code block loads the **authenticated** page (signed-in
+content), not the sign-in page. This depends on both patches: Goal 2 saved the cookies,
 and Goal 1 makes the code block run in the restored, authenticated browser.
 
 A no-account semantic rehearsal of this exact seed→reuse mechanism:

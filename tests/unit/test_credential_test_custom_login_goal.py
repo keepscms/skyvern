@@ -3,7 +3,7 @@
 The credential-test endpoint (POST /v1/credentials/{id}/test, save_browser_profile=true)
 is the only path that saves a reusable browser profile. It ran a GENERIC login whose
 hardcoded prompt + terminate criterion bail out the instant a site asks for a phone
-number — which is exactly Booking.com's masked phone-number 2FA step, so the login
+number — which is exactly the masked phone-number 2FA step some sites use, so the login
 never completes and the profile is never saved.
 
 Fix: let the caller pass a custom ``navigation_goal`` / ``terminate_criterion`` (the same
@@ -27,7 +27,7 @@ from skyvern.forge.sdk.schemas.credentials import TestCredentialRequest as Crede
 
 CUSTOM_GOAL = (
     "Log in with the provided credentials. When the masked phone-number dropdown appears, "
-    "choose the number ending in 07 using keyboard Down then Enter, then enter the TOTP code."
+    "select a number with the keyboard (Down then Enter), then enter the TOTP code."
 )
 CUSTOM_CRITERION = "Only terminate if the credentials are explicitly rejected."
 
@@ -41,7 +41,7 @@ async def _run_test_credential(request: CredentialTestRequest):
     credential.credential_type = CredentialType.PASSWORD
     credential.browser_profile_id = None
     credential.totp_identifier = "totp-id"
-    credential.name = "BC"
+    credential.name = "Test Credential"
 
     mock_db = MagicMock()
     mock_db.credentials.get_credential = AsyncMock(return_value=credential)
@@ -90,7 +90,7 @@ async def _run_test_credential(request: CredentialTestRequest):
 @pytest.mark.asyncio
 async def test_custom_navigation_goal_and_criterion_used_when_provided() -> None:
     req = CredentialTestRequest(
-        url="https://account.booking.com/sign-in",
+        url="https://account.example.com/sign-in",
         save_browser_profile=False,
         navigation_goal=CUSTOM_GOAL,
         terminate_criterion=CUSTOM_CRITERION,
@@ -105,7 +105,7 @@ async def test_custom_navigation_goal_and_criterion_used_when_provided() -> None
 
 @pytest.mark.asyncio
 async def test_defaults_used_when_not_provided() -> None:
-    req = CredentialTestRequest(url="https://account.booking.com/sign-in", save_browser_profile=False)
+    req = CredentialTestRequest(url="https://account.example.com/sign-in", save_browser_profile=False)
     create_request = await _run_test_credential(req)
     block = create_request.workflow_definition.blocks[0]
 
@@ -116,7 +116,7 @@ async def test_defaults_used_when_not_provided() -> None:
 @pytest.mark.asyncio
 async def test_user_context_still_appended_to_custom_goal() -> None:
     req = CredentialTestRequest(
-        url="https://account.booking.com/sign-in",
+        url="https://account.example.com/sign-in",
         save_browser_profile=False,
         navigation_goal=CUSTOM_GOAL,
         user_context="The 'Sign in' button is in the top-right corner.",

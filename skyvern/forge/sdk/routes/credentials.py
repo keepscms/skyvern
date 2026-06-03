@@ -705,7 +705,7 @@ async def test_credential(
     )
 
     # A custom navigation_goal/terminate_criterion lets callers reuse the exact prompt
-    # their working `login` block uses, so site-specific 2FA (e.g. Booking.com's masked
+    # their working `login` block uses, so a site-specific 2FA step (e.g. a masked
     # phone-number dropdown) can be cleared during profile seeding. The default
     # LOGIN_TEST_PROMPT/CRITERION terminate as soon as a phone number is requested, which
     # makes those flows impossible to persist.
